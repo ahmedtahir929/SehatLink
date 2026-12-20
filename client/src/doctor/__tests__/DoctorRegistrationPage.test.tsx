@@ -15,6 +15,16 @@ function renderDoctorReg() {
 describe('DoctorRegistrationPage (US-04)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => 'blob:mock-preview-url'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
   });
 
   it('displays CNIC matching notice, 4-step progress indicator, and on-blur validation errors (AC-04.1–AC-04.5)', async () => {

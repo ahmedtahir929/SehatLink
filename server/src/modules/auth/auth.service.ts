@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import type { Logger } from 'pino';
 import {
   generateOpaqueToken,
@@ -269,7 +269,7 @@ export class AuthService {
     const refreshToken = generateOpaqueToken(32);
     const session = await this.deps.authRepo.createSession({
       userId: user.userId,
-      familyId: uuidv4(),
+      familyId: randomUUID(),
       refreshTokenHash: sha256Hex(refreshToken),
       userAgent: params.userAgent,
       expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_SECONDS * 1000),

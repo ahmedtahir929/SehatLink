@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const validateStepSchema = z.object({
   step: z.coerce.number().int().min(1).max(4),
-  data: z.record(z.unknown()),
+  data: z.record(z.string(), z.unknown()),
 });
 
 export const verifyDoctorPhoneSchema = z.object({

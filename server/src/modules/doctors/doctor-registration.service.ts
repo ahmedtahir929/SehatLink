@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import type { Logger } from 'pino';
 import {
   computeCnicHash,
@@ -470,7 +470,7 @@ export class DoctorRegistrationService {
     }> = [];
 
     for (const item of filesToStore) {
-      const storageKey = `${uuidv4()}.enc`;
+      const storageKey = `${randomUUID()}.enc`;
       await this.deps.documentVault.storeEncrypted(storageKey, item.file.buffer, item.file.mimetype);
       storedDocs.push({
         type: item.type,
