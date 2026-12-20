@@ -5,7 +5,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ['dist/**', 'coverage/**', 'node_modules/**', 'prisma/**'],
+    ignores: ['dist/**', 'coverage/**', 'node_modules/**', 'prisma/**', 'src/generated/**'],
   },
   {
     rules: {

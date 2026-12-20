@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { validateDocumentFile } from '../../shared/validation/validators';
 
 export interface DocumentUploadFieldProps {
@@ -21,23 +21,21 @@ export function DocumentUploadField({
   error,
   onChange,
 }: DocumentUploadFieldProps): React.ReactElement {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const previewUrl = useMemo(() => {
+    if (!file || !file.type.startsWith('image/') || typeof URL.createObjectURL !== 'function') {
+      return null;
+    }
+    return URL.createObjectURL(file);
+  }, [file]);
 
   useEffect(() => {
-    if (!file || !file.type.startsWith('image/')) {
-      setPreviewUrl(null);
+    if (!previewUrl) {
       return undefined;
     }
-    if (typeof URL.createObjectURL !== 'function') {
-      setPreviewUrl(null);
-      return undefined;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
     return () => {
-      URL.revokeObjectURL(url);
+      URL.revokeObjectURL(previewUrl);
     };
-  }, [file]);
+  }, [previewUrl]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>): void => {
     const selected = e.target.files?.[0] ?? null;

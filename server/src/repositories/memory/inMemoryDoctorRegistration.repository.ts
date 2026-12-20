@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import type {
   CreateDoctorApplicationInput,
   DoctorRegistrationRepository,
@@ -76,8 +76,8 @@ export class InMemoryDoctorRegistrationRepository implements DoctorRegistrationR
   async createDoctorApplication(
     input: CreateDoctorApplicationInput,
   ): Promise<DoctorRegistrationResult> {
-    const doctorId = uuidv4();
-    const applicationId = uuidv4();
+    const doctorId = randomUUID();
+    const applicationId = randomUUID();
     this.doctors.set(doctorId, {
       doctorId,
       applicationId,
@@ -95,7 +95,7 @@ export class InMemoryDoctorRegistrationRepository implements DoctorRegistrationR
       termsAcceptedAt: input.termsAcceptedAt,
     });
     this.tokens.set(input.emailVerifyTokenHash, {
-      tokenId: uuidv4(),
+      tokenId: randomUUID(),
       userId: doctorId,
       tokenHash: input.emailVerifyTokenHash,
       expiresAt: input.emailVerifyExpiresAt,

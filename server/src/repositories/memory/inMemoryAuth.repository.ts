@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import type {
   AccountStatusType,
   AuthRepository,
@@ -15,7 +15,7 @@ export class InMemoryAuthRepository implements AuthRepository {
 
   seedUser(partial: Partial<AuthUserRecord> & { phoneE164: string }): AuthUserRecord {
     const record: AuthUserRecord = {
-      userId: partial.userId ?? uuidv4(),
+      userId: partial.userId ?? randomUUID(),
       role: partial.role ?? 'PATIENT',
       accountStatus: partial.accountStatus ?? 'ACTIVE',
       fullName: partial.fullName ?? null,
@@ -105,7 +105,7 @@ export class InMemoryAuthRepository implements AuthRepository {
     createdAt: Date;
   }): Promise<OtpCodeRecord> {
     const record: OtpCodeRecord = {
-      otpId: uuidv4(),
+      otpId: randomUUID(),
       phoneE164: data.phoneE164,
       userId: data.userId,
       purpose: data.purpose,
@@ -175,7 +175,7 @@ export class InMemoryAuthRepository implements AuthRepository {
     now: Date;
   }): Promise<AuthUserRecord> {
     const record: AuthUserRecord = {
-      userId: uuidv4(),
+      userId: randomUUID(),
       role: 'PATIENT',
       accountStatus: 'ACTIVE' as AccountStatusType,
       fullName: null,
@@ -207,7 +207,7 @@ export class InMemoryAuthRepository implements AuthRepository {
     now: Date;
   }): Promise<SessionRecord> {
     const record: SessionRecord = {
-      sessionId: uuidv4(),
+      sessionId: randomUUID(),
       userId: data.userId,
       familyId: data.familyId,
       refreshTokenHash: data.refreshTokenHash,
