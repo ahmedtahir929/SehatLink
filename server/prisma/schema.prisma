@@ -1,0 +1,829 @@
+// SehatLink (F26SE056) — Primary PostgreSQL Schema
+// Source of Truth: FYP Phase II SDS v1.0 Section 5.2 (Tables 17–52)
+// Total: 20 Enumerated Types & 35 Normalized Tables
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// Enumerated Types (SDS Table 52 — 20 Enums)
+// ============================================================
+
+enum UserRole {
+  PATIENT
+  DOCTOR
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum AccountStatus {
+  LIMITED
+  ACTIVE
+  PENDING_VERIFICATION
+  REJECTED
+  APPROVED
+  SUSPENDED
+
+  @@map("account_status")
+}
+
+enum OtpPurpose {
+  PATIENT_LOGIN
+  PHONE_VERIFY
+  DOCTOR_REGISTER
+  STAFF_STEP_UP
+  PASSWORD_RESET
+
+  @@map("otp_purpose")
+}
+
+enum TokenPurpose {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+
+  @@map("token_purpose")
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+
+  @@map("application_status")
+}
+
+enum RejectionReason {
+  NAME_DOB_MISMATCH
+  UNREADABLE_DOCUMENT
+  PMDC_NOT_FOUND
+  DUPLICATE_ACCOUNT
+  OTHER
+
+  @@map("rejection_reason")
+}
+
+enum DocumentType {
+  CNIC_FRONT
+  CNIC_BACK
+  PMDC_CERTIFICATE
+
+  @@map("document_type")
+}
+
+enum SlotStatus {
+  FREE
+  HELD
+  BOOKED
+  WITHDRAWN
+
+  @@map("slot_status")
+}
+
+enum AppointmentStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  IN_CONSULTATION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  EXPIRED
+
+  @@map("appointment_status")
+}
+
+enum QueueStatus {
+  WAITING
+  IN_CONSULTATION
+  COMPLETED
+  NO_SHOW
+
+  @@map("queue_status")
+}
+
+enum AttemptStatus {
+  INITIATED
+  SUCCEEDED
+  FAILED
+  ABANDONED
+
+  @@map("attempt_status")
+}
+
+enum PaymentStatus {
+  HELD
+  RELEASED
+  REFUNDED
+  DISPUTED
+
+  @@map("payment_status")
+}
+
+enum SettlementStatus {
+  NOT_STARTED
+  PENDING
+  SETTLED
+  FAILED
+
+  @@map("settlement_status")
+}
+
+enum PartyType {
+  PATIENT
+  DOCTOR
+
+  @@map("party_type")
+}
+
+enum ConfirmationResponse {
+  CONFIRMED
+  PROBLEM
+
+  @@map("confirmation_response")
+}
+
+enum DisputeKind {
+  PROBLEM_REPORTED
+  DOCTOR_NO_SHOW
+  NO_RESPONSE
+
+  @@map("dispute_kind")
+}
+
+enum DisputeStatus {
+  OPEN
+  RESOLVED
+
+  @@map("dispute_status")
+}
+
+enum ResolutionType {
+  RELEASE
+  REFUND
+
+  @@map("resolution_type")
+}
+
+enum ReportTarget {
+  REVIEW
+  DOCTOR_UPDATE
+
+  @@map("report_target")
+}
+
+enum ReportStatus {
+  OPEN
+  KEPT
+  HIDDEN
+
+  @@map("report_status")
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSED
+  FAILED
+
+  @@map("outbox_status")
+}
+
+// ============================================================
+// Group 1: Identity and Access (SDS Section 5.2.1 — 8 Tables)
+// ============================================================
+
+model User {
+  userId              String        @id @default(uuid()) @map("user_id") @db.Uuid
+  role                UserRole
+  accountStatus       AccountStatus @map("account_status")
+  fullName            String?       @map("full_name") @db.VarChar(60)
+  email               String?       @db.Citext
+  phoneE164           String?       @unique @map("phone_e164") @db.VarChar(16)
+  phoneVerifiedAt     DateTime?     @map("phone_verified_at") @db.Timestamptz
+  googleSub           String?       @unique @map("google_sub") @db.VarChar(64)
+  preferredLanguage   String        @default("en") @map("preferred_language") @db.Char(2)
+  deletionRequestedAt DateTime?     @map("deletion_requested_at") @db.Timestamptz
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  staffCredentials    StaffCredential?
+  passwordHistory     PasswordHistory[]
+  otpCodes            OtpCode[]
+  sessions            Session[]
+  trustedDevices      TrustedDevice[]
+  oneTimeTokens       OneTimeToken[]
+  patient             Patient?
+  doctor              Doctor?
+  reviewedApps        DoctorApplication[]    @relation("ReviewedByAdmin")
+  suspensions         Suspension[]           @relation("SuspendedUser")
+  suspensionsIssued   Suspension[]           @relation("SuspendedByAdmin")
+  suspensionsLifted   Suspension[]           @relation("LiftedByAdmin")
+  cancelledAppts      Appointment[]          @relation("CancelledByUser")
+  paymentTransitions  PaymentStateHistory[]  @relation("PaymentActor")
+  disputesRaised      Dispute[]              @relation("DisputeRaisedBy")
+  disputesResolved    Dispute[]              @relation("DisputeResolvedBy")
+  reportsFiled        ContentReport[]        @relation("ReportReporter")
+  reportsHandled      ContentReport[]        @relation("ReportHandler")
+  auditLogs           AuditLog[]
+  systemSettings      SystemSetting[]
+
+  @@unique([role, email])
+  @@map("users")
+}
+
+model StaffCredential {
+  userId            String    @id @map("user_id") @db.Uuid
+  passwordHash      String    @map("password_hash") @db.VarChar(72)
+  emailVerifiedAt   DateTime? @map("email_verified_at") @db.Timestamptz
+  failedAttempts    Int       @default(0) @map("failed_attempts") @db.SmallInt
+  lockedUntil       DateTime? @map("locked_until") @db.Timestamptz
+  passwordChangedAt DateTime  @default(now()) @map("password_changed_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@map("staff_credentials")
+}
+
+model PasswordHistory {
+  historyId    BigInt   @id @default(autoincrement()) @map("history_id")
+  userId       String   @map("user_id") @db.Uuid
+  passwordHash String   @map("password_hash") @db.VarChar(72)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("password_history")
+}
+
+model OtpCode {
+  otpId        String     @id @default(uuid()) @map("otp_id") @db.Uuid
+  phoneE164    String     @map("phone_e164") @db.VarChar(16)
+  userId       String?    @map("user_id") @db.Uuid
+  purpose      OtpPurpose
+  codeHash     String     @map("code_hash") @db.VarChar(100)
+  attemptsLeft Int        @default(5) @map("attempts_left") @db.SmallInt
+  expiresAt    DateTime   @map("expires_at") @db.Timestamptz
+  consumedAt   DateTime?  @map("consumed_at") @db.Timestamptz
+  smsFailed    Boolean    @default(false) @map("sms_failed")
+  requestIp    String     @map("request_ip") @db.Inet
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [userId], onDelete: SetNull)
+
+  @@index([phoneE164, createdAt])
+  @@index([requestIp, createdAt])
+  @@map("otp_codes")
+}
+
+model Session {
+  sessionId        String    @id @default(uuid()) @map("session_id") @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  familyId         String    @map("family_id") @db.Uuid
+  refreshTokenHash String    @unique @map("refresh_token_hash") @db.Char(64)
+  userAgent        String?   @map("user_agent") @db.VarChar(255)
+  lastActiveAt     DateTime  @default(now()) @map("last_active_at") @db.Timestamptz
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz
+  rotatedAt        DateTime? @map("rotated_at") @db.Timestamptz
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([userId, familyId])
+  @@map("sessions")
+}
+
+model TrustedDevice {
+  deviceId     String   @id @default(uuid()) @map("device_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  deviceHash   String   @map("device_hash") @db.Char(64)
+  trustedUntil DateTime @map("trusted_until") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([userId, deviceHash])
+  @@map("trusted_devices")
+}
+
+model OneTimeToken {
+  tokenId   String       @id @default(uuid()) @map("token_id") @db.Uuid
+  userId    String       @map("user_id") @db.Uuid
+  purpose   TokenPurpose
+  tokenHash String       @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime     @map("expires_at") @db.Timestamptz
+  usedAt    DateTime?    @map("used_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@map("one_time_tokens")
+}
+
+model Patient {
+  patientId             String    @id @map("patient_id") @db.Uuid
+  patientCode           String    @unique @map("patient_code") @db.VarChar(12)
+  dateOfBirth           DateTime? @map("date_of_birth") @db.Date
+  gender                String?   @db.VarChar(10)
+  bloodGroup            String?   @map("blood_group") @db.VarChar(3)
+  allergies             String?   @db.VarChar(200)
+  emergencyContactName  String?   @map("emergency_contact_name") @db.VarChar(50)
+  emergencyContactPhone String?   @map("emergency_contact_phone") @db.VarChar(16)
+  noShowCount           Int       @default(0) @map("no_show_count") @db.SmallInt
+  isFlagged             Boolean   @default(false) @map("is_flagged")
+
+  user            User             @relation(fields: [patientId], references: [userId], onDelete: Cascade)
+  heldSlots       Slot[]           @relation("SlotHeldBy")
+  appointments    Appointment[]
+  personalDoctors PersonalDoctor[]
+  prescriptions   Prescription[]
+  reviews         Review[]
+  patientRatings  PatientRating[]
+
+  @@map("patients")
+}
+
+// ============================================================
+// Group 2: Doctor Verification and Profile (SDS 5.2.2 — 8 Tables)
+// ============================================================
+
+model Doctor {
+  doctorId            String   @id @map("doctor_id") @db.Uuid
+  cnicEncrypted       Bytes    @map("cnic_encrypted")
+  cnicHash            String   @unique @map("cnic_hash") @db.Char(64)
+  pmdcNumber          String   @unique @map("pmdc_number") @db.VarChar(15)
+  dateOfBirth         DateTime @map("date_of_birth") @db.Date
+  yearsExperience     Int      @map("years_experience") @db.SmallInt
+  photoKey            String?  @map("photo_key") @db.VarChar(255)
+  bio                 String?  @db.VarChar(500)
+  languages           String[] @default([])
+  consultationFeePkr  Int?     @map("consultation_fee_pkr")
+  ratingAvg           Decimal  @default(0) @map("rating_avg") @db.Decimal(3, 2)
+  ratingCount         Int      @default(0) @map("rating_count")
+  avgConsultMinutes   Decimal  @default(10) @map("avg_consult_minutes") @db.Decimal(5, 2)
+  profileCompleteness Int      @default(0) @map("profile_completeness") @db.SmallInt
+  termsAcceptedAt     DateTime @map("terms_accepted_at") @db.Timestamptz
+
+  user            User                   @relation(fields: [doctorId], references: [userId], onDelete: Cascade)
+  specializations DoctorSpecialization[]
+  qualifications  DoctorQualification[]
+  clinics         Clinic[]
+  applications    DoctorApplication[]
+  weeklySchedules WeeklySchedule[]
+  leaves          DoctorLeave[]
+  slots           Slot[]
+  appointments    Appointment[]
+  queueEntries    QueueEntry[]
+  savedByPatients PersonalDoctor[]
+  prescriptions   Prescription[]
+  reviews         Review[]
+  patientRatings  PatientRating[]
+
+  @@map("doctors")
+}
+
+model Specialization {
+  specializationId Int    @id @default(autoincrement()) @map("specialization_id") @db.SmallInt
+  slug             String @unique @db.VarChar(40)
+  nameEn           String @map("name_en") @db.VarChar(60)
+  nameUr           String @map("name_ur") @db.VarChar(60)
+
+  doctors DoctorSpecialization[]
+
+  @@map("specializations")
+}
+
+model DoctorSpecialization {
+  doctorId         String @map("doctor_id") @db.Uuid
+  specializationId Int    @map("specialization_id") @db.SmallInt
+
+  doctor         Doctor         @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+  specialization Specialization @relation(fields: [specializationId], references: [specializationId], onDelete: Restrict)
+
+  @@id([doctorId, specializationId])
+  @@map("doctor_specializations")
+}
+
+model DoctorQualification {
+  qualificationId String  @id @default(uuid()) @map("qualification_id") @db.Uuid
+  doctorId        String  @map("doctor_id") @db.Uuid
+  title           String  @db.VarChar(80)
+  institution     String? @db.VarChar(120)
+  yearAwarded     Int?    @map("year_awarded") @db.SmallInt
+
+  doctor Doctor @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+
+  @@map("doctor_qualifications")
+}
+
+model Clinic {
+  clinicId  String  @id @default(uuid()) @map("clinic_id") @db.Uuid
+  doctorId  String  @map("doctor_id") @db.Uuid
+  name      String  @db.VarChar(100)
+  address   String  @db.VarChar(200)
+  city      String  @db.VarChar(50)
+  latitude  Decimal @db.Decimal(9, 6)
+  longitude Decimal @db.Decimal(9, 6)
+
+  doctor          Doctor           @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+  weeklySchedules WeeklySchedule[]
+  slots           Slot[]
+
+  @@index([city])
+  @@map("clinics")
+}
+
+model DoctorApplication {
+  applicationId   String            @id @default(uuid()) @map("application_id") @db.Uuid
+  doctorId        String            @map("doctor_id") @db.Uuid
+  versionNo       Int               @map("version_no") @db.SmallInt
+  status          ApplicationStatus @default(SUBMITTED)
+  nameDobChecked  Boolean           @default(false) @map("name_dob_checked")
+  cnicChecked     Boolean           @default(false) @map("cnic_checked")
+  pmdcChecked     Boolean           @default(false) @map("pmdc_checked")
+  reviewedBy      String?           @map("reviewed_by") @db.Uuid
+  rejectionReason RejectionReason?  @map("rejection_reason")
+  reviewNote      String?           @map("review_note") @db.VarChar(300)
+  submittedAt     DateTime          @default(now()) @map("submitted_at") @db.Timestamptz
+  decidedAt       DateTime?         @map("decided_at") @db.Timestamptz
+
+  doctor    Doctor           @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+  reviewer  User?            @relation("ReviewedByAdmin", fields: [reviewedBy], references: [userId], onDelete: SetNull)
+  documents DoctorDocument[]
+
+  @@unique([doctorId, versionNo])
+  @@index([status, submittedAt])
+  @@map("doctor_applications")
+}
+
+model DoctorDocument {
+  documentId    String       @id @default(uuid()) @map("document_id") @db.Uuid
+  applicationId String       @map("application_id") @db.Uuid
+  type          DocumentType
+  storageKey    String       @unique @map("storage_key") @db.VarChar(255)
+  mimeType      String       @map("mime_type") @db.VarChar(40)
+  sizeBytes     Int          @map("size_bytes")
+  uploadedAt    DateTime     @default(now()) @map("uploaded_at") @db.Timestamptz
+
+  application DoctorApplication @relation(fields: [applicationId], references: [applicationId], onDelete: Cascade)
+
+  @@unique([applicationId, type])
+  @@map("doctor_documents")
+}
+
+model Suspension {
+  suspensionId String    @id @default(uuid()) @map("suspension_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  isAutomatic  Boolean   @map("is_automatic")
+  reason       String    @db.VarChar(300)
+  suspendedBy  String?   @map("suspended_by") @db.Uuid
+  suspendedAt  DateTime  @default(now()) @map("suspended_at") @db.Timestamptz
+  liftedBy     String?   @map("lifted_by") @db.Uuid
+  liftedAt     DateTime? @map("lifted_at") @db.Timestamptz
+
+  user   User  @relation("SuspendedUser", fields: [userId], references: [userId], onDelete: Cascade)
+  issuer User? @relation("SuspendedByAdmin", fields: [suspendedBy], references: [userId], onDelete: SetNull)
+  lifter User? @relation("LiftedByAdmin", fields: [liftedBy], references: [userId], onDelete: SetNull)
+
+  @@map("suspensions")
+}
+
+// ============================================================
+// Group 3: Scheduling, Appointments and Queue (SDS 5.2.3 — 6 Tables)
+// ============================================================
+
+model WeeklySchedule {
+  scheduleId  String    @id @default(uuid()) @map("schedule_id") @db.Uuid
+  doctorId    String    @map("doctor_id") @db.Uuid
+  clinicId    String    @map("clinic_id") @db.Uuid
+  weekday     Int       @db.SmallInt
+  startTime   DateTime  @map("start_time") @db.Time
+  endTime     DateTime  @map("end_time") @db.Time
+  slotMinutes Int       @map("slot_minutes") @db.SmallInt
+  breakStart  DateTime? @map("break_start") @db.Time
+  breakEnd    DateTime? @map("break_end") @db.Time
+  maxPatients Int?      @map("max_patients") @db.SmallInt
+
+  doctor Doctor @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+  clinic Clinic @relation(fields: [clinicId], references: [clinicId], onDelete: Cascade)
+
+  @@unique([doctorId, weekday])
+  @@map("weekly_schedules")
+}
+
+model DoctorLeave {
+  leaveId   String   @id @default(uuid()) @map("leave_id") @db.Uuid
+  doctorId  String   @map("doctor_id") @db.Uuid
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  doctor Doctor @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+
+  @@map("doctor_leaves")
+}
+
+model Slot {
+  slotId        String     @id @default(uuid()) @map("slot_id") @db.Uuid
+  doctorId      String     @map("doctor_id") @db.Uuid
+  clinicId      String     @map("clinic_id") @db.Uuid
+  startsAt      DateTime   @map("starts_at") @db.Timestamptz
+  endsAt        DateTime   @map("ends_at") @db.Timestamptz
+  status        SlotStatus @default(FREE)
+  heldBy        String?    @map("held_by") @db.Uuid
+  holdExpiresAt DateTime?  @map("hold_expires_at") @db.Timestamptz
+
+  doctor       Doctor        @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+  clinic       Clinic        @relation(fields: [clinicId], references: [clinicId], onDelete: Cascade)
+  holder       Patient?      @relation("SlotHeldBy", fields: [heldBy], references: [patientId], onDelete: SetNull)
+  appointments Appointment[]
+
+  @@index([doctorId, startsAt])
+  @@map("slots")
+}
+
+model Appointment {
+  appointmentId String            @id @default(uuid()) @map("appointment_id") @db.Uuid
+  bookingRef    String            @unique @map("booking_ref") @db.VarChar(12)
+  patientId     String            @map("patient_id") @db.Uuid
+  doctorId      String            @map("doctor_id") @db.Uuid
+  slotId        String            @map("slot_id") @db.Uuid
+  startsAt      DateTime          @map("starts_at") @db.Timestamptz
+  endsAt        DateTime          @map("ends_at") @db.Timestamptz
+  feePkr        Int               @map("fee_pkr")
+  status        AppointmentStatus @default(PENDING_PAYMENT)
+  bookedViaChat Boolean           @default(false) @map("booked_via_chat")
+  cancelledBy   String?           @map("cancelled_by") @db.Uuid
+  cancelledAt   DateTime?         @map("cancelled_at") @db.Timestamptz
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  patient       Patient                    @relation(fields: [patientId], references: [patientId], onDelete: Restrict)
+  doctor        Doctor                     @relation(fields: [doctorId], references: [doctorId], onDelete: Restrict)
+  slot          Slot                       @relation(fields: [slotId], references: [slotId], onDelete: Restrict)
+  canceller     User?                      @relation("CancelledByUser", fields: [cancelledBy], references: [userId], onDelete: SetNull)
+  queueEntry    QueueEntry?
+  attempts      PaymentAttempt[]
+  payment       Payment?
+  confirmations ConsultationConfirmation[]
+  prescription  Prescription?
+  review        Review?
+  patientRating PatientRating?
+
+  @@index([patientId, startsAt])
+  @@index([doctorId, startsAt])
+  @@map("appointments")
+}
+
+model QueueEntry {
+  queueEntryId  String      @id @default(uuid()) @map("queue_entry_id") @db.Uuid
+  appointmentId String      @unique @map("appointment_id") @db.Uuid
+  doctorId      String      @map("doctor_id") @db.Uuid
+  queueDate     DateTime    @map("queue_date") @db.Date
+  tokenNo       Int         @map("token_no") @db.SmallInt
+  status        QueueStatus @default(WAITING)
+  startedAt     DateTime?   @map("started_at") @db.Timestamptz
+  finishedAt    DateTime?   @map("finished_at") @db.Timestamptz
+
+  appointment Appointment @relation(fields: [appointmentId], references: [appointmentId], onDelete: Cascade)
+  doctor      Doctor      @relation(fields: [doctorId], references: [doctorId], onDelete: Restrict)
+
+  @@unique([doctorId, queueDate, tokenNo])
+  @@map("queue_entries")
+}
+
+model PersonalDoctor {
+  patientId String   @map("patient_id") @db.Uuid
+  doctorId  String   @map("doctor_id") @db.Uuid
+  savedAt   DateTime @default(now()) @map("saved_at") @db.Timestamptz
+
+  patient Patient @relation(fields: [patientId], references: [patientId], onDelete: Cascade)
+  doctor  Doctor  @relation(fields: [doctorId], references: [doctorId], onDelete: Cascade)
+
+  @@id([patientId, doctorId])
+  @@map("personal_doctors")
+}
+
+// ============================================================
+// Group 4: Escrow Payment (SDS Section 5.2.4 — 5 Tables)
+// ============================================================
+
+model PaymentAttempt {
+  attemptId      String        @id @default(uuid()) @map("attempt_id") @db.Uuid
+  appointmentId  String        @map("appointment_id") @db.Uuid
+  idempotencyKey String        @unique @map("idempotency_key") @db.Uuid
+  gatewayRef     String?       @unique @map("gateway_ref") @db.VarChar(100)
+  amountPkr      Int           @map("amount_pkr")
+  status         AttemptStatus @default(INITIATED)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  appointment Appointment @relation(fields: [appointmentId], references: [appointmentId], onDelete: Restrict)
+  payment     Payment?
+
+  @@map("payment_attempts")
+}
+
+model Payment {
+  paymentId         String           @id @default(uuid()) @map("payment_id") @db.Uuid
+  appointmentId     String           @unique @map("appointment_id") @db.Uuid
+  attemptId         String           @unique @map("attempt_id") @db.Uuid
+  amountPkr         Int              @map("amount_pkr")
+  status            PaymentStatus    @default(HELD)
+  settlementStatus  SettlementStatus @default(NOT_STARTED) @map("settlement_status")
+  settlementRetries Int              @default(0) @map("settlement_retries") @db.SmallInt
+  heldAt            DateTime         @default(now()) @map("held_at") @db.Timestamptz
+  settledAt         DateTime?        @map("settled_at") @db.Timestamptz
+
+  appointment Appointment           @relation(fields: [appointmentId], references: [appointmentId], onDelete: Restrict)
+  attempt     PaymentAttempt        @relation(fields: [attemptId], references: [attemptId], onDelete: Restrict)
+  history     PaymentStateHistory[]
+  disputes    Dispute[]
+
+  @@map("payments")
+}
+
+model PaymentStateHistory {
+  historyId  BigInt         @id @default(autoincrement()) @map("history_id")
+  paymentId  String         @map("payment_id") @db.Uuid
+  fromStatus PaymentStatus? @map("from_status")
+  toStatus   PaymentStatus  @map("to_status")
+  actorId    String?        @map("actor_id") @db.Uuid
+  reason     String?        @db.VarChar(300)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  payment Payment @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+  actor   User?   @relation("PaymentActor", fields: [actorId], references: [userId], onDelete: SetNull)
+
+  @@index([paymentId, createdAt])
+  @@map("payment_state_history")
+}
+
+model ConsultationConfirmation {
+  confirmationId String               @id @default(uuid()) @map("confirmation_id") @db.Uuid
+  appointmentId  String               @map("appointment_id") @db.Uuid
+  party          PartyType
+  response       ConfirmationResponse
+  reason         String?              @db.VarChar(300)
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz
+
+  appointment Appointment @relation(fields: [appointmentId], references: [appointmentId], onDelete: Cascade)
+
+  @@unique([appointmentId, party])
+  @@map("consultation_confirmations")
+}
+
+model Dispute {
+  disputeId      String          @id @default(uuid()) @map("dispute_id") @db.Uuid
+  paymentId      String          @map("payment_id") @db.Uuid
+  raisedBy       String?         @map("raised_by") @db.Uuid
+  kind           DisputeKind
+  statement      String?         @db.VarChar(300)
+  status         DisputeStatus   @default(OPEN)
+  resolution     ResolutionType?
+  resolutionNote String?         @map("resolution_note") @db.VarChar(500)
+  resolvedBy     String?         @map("resolved_by") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  resolvedAt     DateTime?       @map("resolved_at") @db.Timestamptz
+
+  payment  Payment @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+  raiser   User?   @relation("DisputeRaisedBy", fields: [raisedBy], references: [userId], onDelete: SetNull)
+  resolver User?   @relation("DisputeResolvedBy", fields: [resolvedBy], references: [userId], onDelete: SetNull)
+
+  @@map("disputes")
+}
+
+// ============================================================
+// Group 5: Medical Records and Reviews (SDS 5.2.5 — 4 Tables)
+// ============================================================
+
+model Prescription {
+  prescriptionId String    @id @default(uuid()) @map("prescription_id") @db.Uuid
+  appointmentId  String    @unique @map("appointment_id") @db.Uuid
+  patientId      String    @map("patient_id") @db.Uuid
+  doctorId       String    @map("doctor_id") @db.Uuid
+  notes          String?   @db.Text
+  testsAdvised   String?   @map("tests_advised") @db.VarChar(500)
+  followUpDate   DateTime? @map("follow_up_date") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  appointment Appointment        @relation(fields: [appointmentId], references: [appointmentId], onDelete: Restrict)
+  patient     Patient            @relation(fields: [patientId], references: [patientId], onDelete: Restrict)
+  doctor      Doctor             @relation(fields: [doctorId], references: [doctorId], onDelete: Restrict)
+  items       PrescriptionItem[]
+
+  @@index([patientId, createdAt])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  itemId         String @id @default(uuid()) @map("item_id") @db.Uuid
+  prescriptionId String @map("prescription_id") @db.Uuid
+  medicineName   String @map("medicine_name") @db.VarChar(100)
+  dose           String @db.VarChar(50)
+  frequency      String @db.VarChar(50)
+  duration       String @db.VarChar(50)
+
+  prescription Prescription @relation(fields: [prescriptionId], references: [prescriptionId], onDelete: Cascade)
+
+  @@map("prescription_items")
+}
+
+model Review {
+  reviewId      String   @id @default(uuid()) @map("review_id") @db.Uuid
+  appointmentId String   @unique @map("appointment_id") @db.Uuid
+  patientId     String   @map("patient_id") @db.Uuid
+  doctorId      String   @map("doctor_id") @db.Uuid
+  stars         Int      @db.SmallInt
+  comment       String?  @db.VarChar(300)
+  isHidden      Boolean  @default(false) @map("is_hidden")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  appointment Appointment @relation(fields: [appointmentId], references: [appointmentId], onDelete: Restrict)
+  patient     Patient     @relation(fields: [patientId], references: [patientId], onDelete: Restrict)
+  doctor      Doctor      @relation(fields: [doctorId], references: [doctorId], onDelete: Restrict)
+
+  @@index([doctorId, createdAt])
+  @@map("reviews")
+}
+
+model PatientRating {
+  ratingId      String   @id @default(uuid()) @map("rating_id") @db.Uuid
+  appointmentId String   @unique @map("appointment_id") @db.Uuid
+  doctorId      String   @map("doctor_id") @db.Uuid
+  patientId     String   @map("patient_id") @db.Uuid
+  stars         Int      @db.SmallInt
+  comment       String?  @db.VarChar(300)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  appointment Appointment @relation(fields: [appointmentId], references: [appointmentId], onDelete: Restrict)
+  doctor      Doctor      @relation(fields: [doctorId], references: [doctorId], onDelete: Restrict)
+  patient     Patient     @relation(fields: [patientId], references: [patientId], onDelete: Restrict)
+
+  @@map("patient_ratings")
+}
+
+// ============================================================
+// Group 6: Administration and Platform (SDS 5.2.6 — 4 Tables)
+// ============================================================
+
+model ContentReport {
+  reportId     String       @id @default(uuid()) @map("report_id") @db.Uuid
+  reporterId   String       @map("reporter_id") @db.Uuid
+  targetType   ReportTarget @map("target_type")
+  targetRef    String       @map("target_ref") @db.VarChar(36)
+  reason       String       @db.VarChar(300)
+  status       ReportStatus @default(OPEN)
+  handledBy    String?      @map("handled_by") @db.Uuid
+  handlingNote String?      @map("handling_note") @db.VarChar(300)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  reporter User  @relation("ReportReporter", fields: [reporterId], references: [userId], onDelete: Restrict)
+  handler  User? @relation("ReportHandler", fields: [handledBy], references: [userId], onDelete: SetNull)
+
+  @@map("content_reports")
+}
+
+model AuditLog {
+  auditId    BigInt   @id @default(autoincrement()) @map("audit_id")
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String   @db.VarChar(60)
+  entityType String   @map("entity_type") @db.VarChar(40)
+  entityId   String   @map("entity_id") @db.VarChar(36)
+  details    Json     @default("{}")
+  requestId  String?  @map("request_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  actor User? @relation(fields: [actorId], references: [userId], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model OutboxEvent {
+  eventId     BigInt       @id @default(autoincrement()) @map("event_id")
+  eventType   String       @map("event_type") @db.VarChar(60)
+  aggregateId String       @map("aggregate_id") @db.Uuid
+  payload     Json
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0) @db.SmallInt
+  availableAt DateTime     @default(now()) @map("available_at") @db.Timestamptz
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([status, availableAt])
+  @@map("outbox_events")
+}
+
+model SystemSetting {
+  settingKey   String   @id @map("setting_key") @db.VarChar(60)
+  settingValue Json     @map("setting_value")
+  updatedBy    String?  @map("updated_by") @db.Uuid
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  updater User? @relation(fields: [updatedBy], references: [userId], onDelete: SetNull)
+
+  @@map("system_settings")
+}

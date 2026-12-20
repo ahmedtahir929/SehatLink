@@ -1,0 +1,26 @@
+{
+  "name": "sehatlink",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SehatLink (F26SE056) — Doctor Patient Application with Conversational AI, Live Queue Tracking & Dual-Confirmation Escrow",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev:worker": "npm --prefix server run dev:worker",
+    "lint": "npm --prefix server run lint && npm --prefix client run lint",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
+    "test": "npm --prefix server test && npm --prefix client test",
+    "test:coverage": "npm --prefix server run test:coverage && npm --prefix client test",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "db:validate": "npm --prefix server run prisma:validate",
+    "db:generate": "npm --prefix server run prisma:generate",
+    "db:migrate": "npm --prefix server run prisma:migrate",
+    "db:seed": "npm --prefix server run db:seed",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

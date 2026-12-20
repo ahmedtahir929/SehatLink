@@ -1,0 +1,349 @@
+openapi: 3.1.0
+info:
+  title: SehatLink REST API
+  version: 0.1.0
+  description: |
+    Official OpenAPI 3.1 specification for **SehatLink (F26SE056)** — Doctor Patient Application.
+    Per SDS Section 6 (Table 62), all endpoints are prefixed with `/api/v1`, use UTC ISO 8601 timestamps,
+    whole PKR amounts, HttpOnly/Secure/SameSite session cookies, and double-submit CSRF tokens (`X-CSRF-Token`)
+    for authenticated state-changing requests.
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local Development Server
+tags:
+  - name: System
+    description: Health & metadata
+  - name: Auth (US-01)
+    description: Patient Sign-Up & Login with Phone OTP — Ahmed Tahir
+  - name: Doctor Registration (US-04)
+    description: 4-step Doctor Onboarding with CNIC, PMDC & Encrypted Documents — Ahmed Tahir
+  - name: Planned Teammate Endpoints
+    description: Placeholder contracts for US-02, US-03, US-09 and Sprints 2–6
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Service health check
+      responses:
+        '200':
+          description: Service is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: sehatlink-api }
+                  timestamp: { type: string, format: date-time }
+
+  /auth/otp/request:
+    post:
+      tags: [Auth (US-01)]
+      summary: Request a 6-digit OTP SMS for patient login or doctor registration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, purpose]
+              properties:
+                phone: { type: string, example: '0300-1234567' }
+                purpose:
+                  type: string
+                  enum: [PATIENT_LOGIN, DOCTOR_REGISTER]
+      responses:
+        '200':
+          description: OTP sent (masked number returned; raw OTP is never logged or returned)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  otpId: { type: string, format: uuid }
+                  maskedPhone: { type: string, example: '+92 3•• •••• 67' }
+                  resendAfter: { type: integer, example: 30 }
+                  expiresIn: { type: integer, example: 300 }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /auth/otp/verify:
+    post:
+      tags: [Auth (US-01)]
+      summary: Verify patient login OTP and issue session cookies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [otpId, code]
+              properties:
+                otpId: { type: string, format: uuid }
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200':
+          description: Authenticated; sets HttpOnly access & refresh cookies and CSRF cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/PublicUser' }
+                  isNew: { type: boolean }
+                  requiresFullName: { type: boolean }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /auth/patient/name:
+    post:
+      tags: [Auth (US-01)]
+      summary: Save initial full name for a newly registered patient (requires session + CSRF)
+      security:
+        - CookieAuth: []
+          CsrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName]
+              properties:
+                fullName: { type: string, minLength: 2, maxLength: 50, example: 'Ayesha Khan' }
+      responses:
+        '200':
+          description: Updated patient profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/PublicUser' }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /auth/me:
+    get:
+      tags: [Auth (US-01)]
+      summary: Return the currently authenticated user
+      security:
+        - CookieAuth: []
+      responses:
+        '200':
+          description: Authenticated user summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/PublicUser' }
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /specializations:
+    get:
+      tags: [Doctor Registration (US-04)]
+      summary: List medical specializations catalogue (English and Urdu)
+      responses:
+        '200':
+          description: Specializations list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  specializations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        specializationId: { type: integer }
+                        slug: { type: string }
+                        nameEn: { type: string }
+                        nameUr: { type: string }
+
+  /doctors/register/validate-step:
+    post:
+      tags: [Doctor Registration (US-04)]
+      summary: Server-side validation for a single step (1–4) of doctor registration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [step, data]
+              properties:
+                step: { type: integer, minimum: 1, maximum: 4 }
+                data: { type: object }
+      responses:
+        '200':
+          description: Step valid
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /doctors/register/verify-phone:
+    post:
+      tags: [Doctor Registration (US-04)]
+      summary: Verify doctor mobile OTP during registration and issue short-lived verification token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [otpId, code]
+              properties:
+                otpId: { type: string, format: uuid }
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200':
+          description: Phone verified for registration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  phoneVerificationToken: { type: string }
+                  maskedPhone: { type: string }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /doctors/register:
+    post:
+      tags: [Doctor Registration (US-04)]
+      summary: Submit complete 4-step doctor registration with encrypted CNIC & private documents
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - fullName
+                - cnic
+                - dateOfBirth
+                - pmdcNumber
+                - specializationSlug
+                - yearsExperience
+                - email
+                - phone
+                - phoneVerificationToken
+                - password
+                - confirmPassword
+                - termsAccepted
+                - cnicFront
+                - cnicBack
+              properties:
+                fullName: { type: string }
+                cnic: { type: string, example: '35202-1234567-1' }
+                dateOfBirth: { type: string, format: date, example: '1991-08-14' }
+                pmdcNumber: { type: string, example: 'PMDC-12345-P' }
+                specializationSlug: { type: string, example: 'pediatrician' }
+                yearsExperience: { type: integer, minimum: 0 }
+                email: { type: string, format: email }
+                phone: { type: string, example: '03001234567' }
+                phoneVerificationToken: { type: string }
+                password: { type: string, format: password }
+                confirmPassword: { type: string, format: password }
+                termsAccepted: { type: boolean }
+                captchaToken: { type: string }
+                cnicFront: { type: string, format: binary }
+                cnicBack: { type: string, format: binary }
+                pmdcCertificate: { type: string, format: binary }
+      responses:
+        '201':
+          description: Doctor application created in PENDING_VERIFICATION state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applicationId: { type: string, format: uuid }
+                  status: { type: string, example: PENDING_VERIFICATION }
+                  maskedCnic: { type: string, example: 'XXXXX-XXXXXXX-1' }
+                  message: { type: string }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /doctors/email/verify:
+    post:
+      tags: [Doctor Registration (US-04)]
+      summary: Verify doctor email address using single-use 24-hour token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        '204':
+          description: Email verified
+        '410':
+          $ref: '#/components/responses/ErrorResponse'
+
+components:
+  securitySchemes:
+    CookieAuth:
+      type: apiKey
+      in: cookie
+      name: sehatlink_access
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  schemas:
+    PublicUser:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        role: { type: string, enum: [PATIENT, DOCTOR, ADMIN] }
+        accountStatus: { type: string }
+        fullName: { type: string, nullable: true }
+        patientCode: { type: string, nullable: true, example: 'SL-0001042' }
+        maskedPhone: { type: string, nullable: true }
+        phoneVerified: { type: boolean }
+        preferredLanguage: { type: string, enum: [en, ur] }
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            fields:
+              type: object
+              additionalProperties: { type: string }
+            requestId: { type: string }
+  responses:
+    ErrorResponse:
+      description: Standard SehatLink error envelope (SDS Table 62)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
