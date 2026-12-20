@@ -2,7 +2,7 @@
 
 | Track ID | Title | Owner | Sprint | Stories | Status |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| `sprint-1-ahmed-tahir` | [Sprint 1 — Patient Phone-OTP Auth & Doctor Registration](./tracks/sprint-1-ahmed-tahir/spec.md) | Ahmed Tahir (`L1F23BSSE0123`) | Sprint 1 | `US-01` (13 SP), `US-04` (13 SP) | `[~]` In Progress |
+| `sprint-1-ahmed-tahir` | [Sprint 1 — Patient Phone-OTP Auth & Doctor Registration](./tracks/sprint-1-ahmed-tahir/spec.md) | Ahmed Tahir (`L1F23BSSE0123`) | Sprint 1 | `US-01` (13 SP), `US-04` (13 SP) | `[x]` Completed |
 
 ## Teammate Sprint 1 Stories (Out of Scope for Ahmed Tahir)
 
