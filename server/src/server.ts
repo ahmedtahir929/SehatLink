@@ -6,9 +6,24 @@ import { connectMongo, disconnectMongo } from './repositories/mongo/models';
 import { MongoRateLimitStore } from './repositories/mongo/mongoRateLimitStore';
 import { disconnectPrisma, getPrismaClient } from './repositories/postgres/prisma';
 import { PrismaAuthRepository } from './repositories/postgres/prismaAuth.repository';
+import { PrismaDoctorRegistrationRepository } from './repositories/postgres/prismaDoctorRegistration.repository';
 import { MockSmsAdapter, TwilioSmsAdapter } from './integrations/sms/sms.adapter';
+import { MockEmailAdapter } from './integrations/email/email.adapter';
+import {
+  InMemoryEncryptedDocumentVault,
+  LocalEncryptedDocumentVault,
+} from './integrations/storage/documentVault.adapter';
+import {
+  MockCaptchaVerifier,
+  TurnstileCaptchaVerifier,
+} from './integrations/captcha/captcha.adapter';
 import { AuthService } from './modules/auth/auth.service';
 import { createAuthRouter } from './modules/auth/auth.routes';
+import { DoctorRegistrationService } from './modules/doctors/doctor-registration.service';
+import {
+  createDoctorRegistrationRouter,
+  createSpecializationsRouter,
+} from './modules/doctors/doctor-registration.routes';
 
 async function bootstrap(): Promise<void> {
   const config = loadConfig();
@@ -23,6 +38,8 @@ async function bootstrap(): Promise<void> {
 
   const prisma = getPrismaClient();
   const rateLimitStore = new MongoRateLimitStore();
+  const authRepo = new PrismaAuthRepository(prisma);
+  const doctorRepo = new PrismaDoctorRegistrationRepository(prisma);
 
   const smsSender =
     config.smsProvider === 'twilio' &&
@@ -36,8 +53,20 @@ async function bootstrap(): Promise<void> {
         )
       : new MockSmsAdapter();
 
+  const emailSender = new MockEmailAdapter();
+
+  const documentVault =
+    config.storageProvider === 'memory'
+      ? new InMemoryEncryptedDocumentVault(config.documentEncryptionKeyHex)
+      : new LocalEncryptedDocumentVault(config.localVaultDir, config.documentEncryptionKeyHex);
+
+  const captchaVerifier =
+    config.captchaProvider === 'turnstile' && config.captchaSecretKey
+      ? new TurnstileCaptchaVerifier(config.captchaSecretKey)
+      : new MockCaptchaVerifier();
+
   const authService = new AuthService({
-    authRepo: new PrismaAuthRepository(prisma),
+    authRepo,
     smsSender,
     rateLimitStore,
     logger,
@@ -45,16 +74,37 @@ async function bootstrap(): Promise<void> {
     otpPepper: config.otpPepper,
   });
 
-  const authRouter = createAuthRouter({
-    authService,
+  const doctorService = new DoctorRegistrationService({
+    doctorRepo,
+    authRepo,
+    documentVault,
+    emailSender,
+    captchaVerifier,
+    rateLimitStore,
+    logger,
+    cnicEncryptionKeyHex: config.cnicEncryptionKeyHex,
+    cnicHmacKey: config.cnicHmacKey,
     jwtAccessSecret: config.jwtAccessSecret,
-    isProduction: config.isProduction,
+    otpPepper: config.otpPepper,
+    bcryptRounds: config.bcryptRounds,
+    clientBaseUrl: config.clientOrigins[0] ?? 'http://localhost:5173',
   });
 
   const app = createApp({
     config,
     logger,
-    routers: [{ path: '/auth', router: authRouter }],
+    routers: [
+      {
+        path: '/auth',
+        router: createAuthRouter({
+          authService,
+          jwtAccessSecret: config.jwtAccessSecret,
+          isProduction: config.isProduction,
+        }),
+      },
+      { path: '/specializations', router: createSpecializationsRouter(doctorService) },
+      { path: '/doctors', router: createDoctorRegistrationRouter(doctorService) },
+    ],
   });
 
   const server = http.createServer(app);
